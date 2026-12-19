@@ -1,0 +1,14 @@
+{
+  "executors": {
+    "verify-webhook": {
+      "implementation": "./dist/executors/verify-webhook/executor",
+      "schema": "./dist/executors/verify-webhook/schema.json",
+      "description": "Verify a Paymos X-Webhook-Signature header offline against a raw UTF-8 fixture payload file using constant-time HMAC-SHA256."
+    },
+    "check-time": {
+      "implementation": "./dist/executors/check-time/executor",
+      "schema": "./dist/executors/check-time/schema.json",
+      "description": "Execute a signed GET /v1/time connectivity and clock-skew check against https://api.paymos.io."
+    }
+  }
+}

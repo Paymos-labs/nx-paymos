@@ -1,0 +1,19 @@
+# Paymos configuration example (placeholders ONLY — never commit live secrets).
+# Both Sandbox (pk_test_* / rk_test_*) and Production (pk_live_* / rk_live_*)
+# use the single shared Paymos Merchant API origin: https://api.paymos.io
+# Docs: https://paymos.io/docs/server-sdks
+
+# Payment API key (pk_test_* for Sandbox, pk_live_* for Production)
+PAYMOS_API_KEY=pk_test_placeholder
+
+# Payment API secret used for canonical HMAC-SHA256 request signing
+PAYMOS_API_SECRET=sk_test_placeholder
+
+# Webhook signing secret from Paymos Dashboard -> Project -> Webhooks
+PAYMOS_WEBHOOK_SECRET=whsec_placeholder
+
+# Optional previous webhook signing secret during 24-hour key rotation
+PAYMOS_PREVIOUS_WEBHOOK_SECRET=
+
+# Optional default Paymos project identifier
+PAYMOS_PROJECT_ID=prj_placeholder

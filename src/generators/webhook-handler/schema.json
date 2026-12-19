@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "PaymosNxWebhookHandlerGenerator",
+  "title": "Generate a Paymos webhook handler",
+  "description": "Scaffolds a zero-dependency Paymos X-Webhook-Signature verifier module, RFC 9457 sample route handler, and unit test inside an Nx project.",
+  "type": "object",
+  "properties": {
+    "project": {
+      "type": "string",
+      "description": "Target Nx project name."
+    },
+    "name": {
+      "type": "string",
+      "description": "Kebab-case base name for the generated files.",
+      "default": "paymos-webhook"
+    },
+    "directory": {
+      "type": "string",
+      "description": "Relative subdirectory inside the target project's sourceRoot.",
+      "default": "paymos"
+    },
+    "toleranceSeconds": {
+      "type": "integer",
+      "description": "Default replay tolerance window in seconds (0 to 86400).",
+      "default": 300,
+      "minimum": 0,
+      "maximum": 86400
+    },
+    "overwrite": {
+      "type": "boolean",
+      "description": "Overwrite existing webhook handler files if already present.",
+      "default": false
+    },
+    "skipFormat": {
+      "type": "boolean",
+      "description": "Skip formatting generated files.",
+      "default": false
+    }
+  },
+  "required": ["project"],
+  "additionalProperties": false
+}

@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [20, 22, 24]
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
+        with:
+          node-version: ${{ matrix.node-version }}
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build package
+        run: npm run build
+
+      - name: Run unit and conformance tests
+        run: npm run test:unit
+
+      - name: Run E2E tests
+        run: npm run test:e2e
+
+      - name: Verify npm pack artifacts
+        run: |
+          npm pack --dry-run --json > /tmp/pack.json
+          node -e '
+            const fs = require("node:fs");
+            const data = JSON.parse(fs.readFileSync("/tmp/pack.json", "utf8"));
+            const files = new Set(data[0].files.map((f) => f.path));
+            const required = [
+              "package.json",
+              "generators.json",
+              "executors.json",
+              "README.md",
+              "LICENSE",
+              "SECURITY.md",
+              "dist/index.js",
+              "dist/index.d.ts",
+              "dist/core/index.js",
+              "dist/core/index.d.ts",
+              "dist/generators/init/generator.js",
+              "dist/generators/init/schema.json",
+              "dist/generators/webhook-handler/generator.js",
+              "dist/generators/webhook-handler/schema.json",
+              "dist/executors/verify-webhook/executor.js",
+              "dist/executors/verify-webhook/schema.json",
+              "dist/executors/check-time/executor.js",
+              "dist/executors/check-time/schema.json",
+            ];
+            for (const req of required) {
+              if (!files.has(req)) {
+                throw new Error("Missing packed file: " + req);
+              }
+            }
+            console.log("Verified " + files.size + " packed files.");
+          '

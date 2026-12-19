@@ -1,0 +1,256 @@
+import {
+  DEFAULT_TOLERANCE_SECONDS,
+  MAX_WEBHOOK_PAYLOAD_BYTES,
+  parsePaymosWebhookEvent,
+  PAYMOS_WEBHOOK_SIGNATURE_HEADER,
+  type PaymosWebhookEvent,
+  verifyPaymosWebhookSignature,
+} from "./<%= fileName %>.verifier";
+
+export interface PaymosWebhookRouteConfig {
+  readonly secret: string | null | undefined;
+  readonly previousSecret?: string | null | undefined;
+  readonly toleranceSeconds?: number;
+  readonly nowSeconds?: () => number;
+  readonly isDuplicateEvent?: (eventId: string) => Promise<boolean> | boolean;
+  readonly markEventProcessed?: (eventId: string) => Promise<void> | void;
+  readonly onEvent?: (event: PaymosWebhookEvent) => Promise<void> | void;
+}
+
+const PROBLEM_TYPE_BASE = "https://paymos.io/docs/errors/codes#";
+const DIGITS_ONLY_RE = /^\d+$/;
+
+const SECURITY_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "Cache-Control": "no-store",
+} as const;
+
+function problemResponse(
+  status: number,
+  code: string,
+  title: string,
+  detail: string,
+  extraHeaders?: Record<string, string>,
+): Response {
+  const body = JSON.stringify({
+    type: `${PROBLEM_TYPE_BASE}${code}`,
+    title,
+    status,
+    detail,
+    code,
+  });
+  return new Response(body, {
+    status,
+    headers: {
+      "Content-Type": "application/problem+json; charset=utf-8",
+      ...SECURITY_HEADERS,
+      ...(extraHeaders ?? {}),
+    },
+  });
+}
+
+type BoundedBodyResult =
+  | { readonly ok: true; readonly bytes: Uint8Array }
+  | { readonly ok: false; readonly reason: "invalid_content_length" | "payload_too_large" | "read_error" };
+
+async function readBoundedBody(request: Request): Promise<BoundedBodyResult> {
+  const contentLengthHeader = request.headers.get("content-length");
+  if (contentLengthHeader !== null) {
+    const trimmed = contentLengthHeader.trim();
+    if (!DIGITS_ONLY_RE.test(trimmed)) {
+      return { ok: false, reason: "invalid_content_length" };
+    }
+    const declared = Number(trimmed);
+    if (!Number.isSafeInteger(declared) || declared < 0) {
+      return { ok: false, reason: "invalid_content_length" };
+    }
+    if (declared > MAX_WEBHOOK_PAYLOAD_BYTES) {
+      return { ok: false, reason: "payload_too_large" };
+    }
+  }
+
+  if (!request.body) {
+    return { ok: true, bytes: new Uint8Array(0) };
+  }
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > MAX_WEBHOOK_PAYLOAD_BYTES) {
+          await reader.cancel().catch(() => undefined);
+          return { ok: false, reason: "payload_too_large" };
+        }
+        chunks.push(value);
+      }
+    }
+  } catch {
+    await reader.cancel().catch(() => undefined);
+    return { ok: false, reason: "read_error" };
+  } finally {
+    reader.releaseLock();
+  }
+
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, bytes: out };
+}
+
+/**
+ * Sample Web Fetch API Paymos webhook route handler.
+ *
+ * - Accepts `POST` only (returns `405` with `Allow: POST` otherwise) and verifies `X-Webhook-Signature` over raw bytes BEFORE JSON parsing.
+ * - Deduplicates deliveries by verified `event.event_id` (never unsigned headers).
+ * - Returns strictly RFC 9457 `ProblemDetails` on all failures with zero internal error leaks.
+ */
+export function create<%= className %>Handler(config: PaymosWebhookRouteConfig) {
+  return async function handle<%= className %>(request: Request): Promise<Response> {
+    if (request.method.toUpperCase() !== "POST") {
+      return problemResponse(
+        405,
+        "method_not_allowed",
+        "Method Not Allowed",
+        "Only POST requests are accepted for Paymos webhook deliveries.",
+        { Allow: "POST" },
+      );
+    }
+
+    const signatureHeader = request.headers.get(PAYMOS_WEBHOOK_SIGNATURE_HEADER);
+    if (!signatureHeader) {
+      return problemResponse(
+        401,
+        "missing_signature",
+        "Unauthorized",
+        "Missing X-Webhook-Signature header.",
+      );
+    }
+
+    let bodyResult: BoundedBodyResult;
+    try {
+      bodyResult = await readBoundedBody(request);
+    } catch {
+      return problemResponse(
+        400,
+        "invalid_payload",
+        "Bad Request",
+        "Unable to read webhook request body.",
+      );
+    }
+
+    if (!bodyResult.ok) {
+      if (bodyResult.reason === "payload_too_large") {
+        return problemResponse(
+          413,
+          "payload_too_large",
+          "Payload Too Large",
+          "Webhook payload exceeds maximum allowed size.",
+        );
+      }
+      return problemResponse(
+        400,
+        "invalid_payload",
+        "Bad Request",
+        "Webhook request body or Content-Length header is invalid.",
+      );
+    }
+
+    let currentNowSeconds: number | undefined;
+    try {
+      currentNowSeconds = config.nowSeconds ? config.nowSeconds() : undefined;
+    } catch {
+      return problemResponse(
+        500,
+        "webhook_handler_error",
+        "Internal Server Error",
+        "Webhook processing failed.",
+      );
+    }
+
+    const verification = verifyPaymosWebhookSignature({
+      secret: config.secret,
+      previousSecret: config.previousSecret,
+      signatureHeader,
+      rawBody: bodyResult.bytes,
+      toleranceSeconds:
+        config.toleranceSeconds === undefined ? DEFAULT_TOLERANCE_SECONDS : config.toleranceSeconds,
+      nowSeconds: currentNowSeconds,
+    });
+
+    if (!verification.valid) {
+      if (verification.code === "timestamp_skew") {
+        return problemResponse(
+          401,
+          "timestamp_skew",
+          "Unauthorized",
+          "Webhook timestamp is outside the accepted replay tolerance window.",
+        );
+      }
+      return problemResponse(
+        401,
+        "invalid_signature",
+        "Unauthorized",
+        "Webhook signature verification failed.",
+      );
+    }
+
+    const event = parsePaymosWebhookEvent(bodyResult.bytes);
+    if (!event) {
+      return problemResponse(
+        400,
+        "invalid_payload",
+        "Bad Request",
+        "Webhook payload must be a valid Paymos UTF-8 JSON event envelope.",
+      );
+    }
+
+    try {
+      if (config.isDuplicateEvent && (await config.isDuplicateEvent(event.event_id))) {
+        return new Response(
+          JSON.stringify({ received: true, duplicate: true, event_id: event.event_id }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              ...SECURITY_HEADERS,
+            },
+          },
+        );
+      }
+
+      if (config.onEvent) {
+        await config.onEvent(event);
+      }
+      if (config.markEventProcessed) {
+        await config.markEventProcessed(event.event_id);
+      }
+    } catch {
+      return problemResponse(
+        500,
+        "webhook_handler_error",
+        "Internal Server Error",
+        "Webhook processing failed.",
+      );
+    }
+
+    return new Response(
+      JSON.stringify({ received: true, event_id: event.event_id, event_type: event.event_type }),
+      {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          ...SECURITY_HEADERS,
+        },
+      },
+    );
+  };
+}

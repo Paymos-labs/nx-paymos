@@ -1,0 +1,72 @@
+name: Publish
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  npm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: Verify release tag matches package.json version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          expected="${GITHUB_REF_NAME#v}"
+          actual="$(node -p 'require("./package.json").version')"
+          test "$actual" = "$expected"
+
+      - name: Install dependencies
+        run: npm install --no-fund
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Run unit, conformance, and E2E tests
+        run: npm run test:unit && npm run test:e2e
+
+      - name: Smoke-test packed tarball installation
+        run: |
+          mkdir -p /tmp/paymos-nx-pack /tmp/paymos-nx-consumer
+          npm pack --pack-destination /tmp/paymos-nx-pack
+          cd /tmp/paymos-nx-consumer
+          npm init -y >/dev/null
+          npm install /tmp/paymos-nx-pack/paymos-nx-*.tgz >/dev/null
+          node -e '
+            const root = require("@paymos/nx");
+            const core = require("@paymos/nx/core");
+            const gens = require("@paymos/nx/generators.json");
+            const execs = require("@paymos/nx/executors.json");
+            if (typeof root.initGenerator !== "function") throw new Error("Missing initGenerator");
+            if (typeof root.webhookHandlerGenerator !== "function") throw new Error("Missing webhookHandlerGenerator");
+            if (typeof core.signRequest !== "function") throw new Error("Missing signRequest");
+            if (typeof core.verifyWebhookSignature !== "function") throw new Error("Missing verifyWebhookSignature");
+            if (!gens.generators.init || !gens.generators["webhook-handler"]) throw new Error("Missing generators");
+            if (!execs.executors["verify-webhook"] || !execs.executors["check-time"]) throw new Error("Missing executors");
+            console.log("Packed @paymos/nx smoke test passed.");
+          '
+          cd "$GITHUB_WORKSPACE"
+
+      - name: Publish to npm with OIDC provenance
+        run: npm publish --provenance --access public

@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "PaymosNxVerifyWebhookExecutor",
+  "title": "Verify a Paymos webhook fixture offline",
+  "description": "Verifies a Paymos X-Webhook-Signature header in constant time against a regular UTF-8 payload fixture file inside the workspace.",
+  "type": "object",
+  "properties": {
+    "payloadPath": {
+      "type": "string",
+      "description": "Workspace-relative path to a regular UTF-8 webhook payload fixture file (max 1 MiB, symlinks rejected)."
+    },
+    "signatureHeader": {
+      "type": "string",
+      "description": "X-Webhook-Signature header value to verify. If omitted, reads from signatureHeaderEnvVar."
+    },
+    "signatureHeaderEnvVar": {
+      "type": "string",
+      "description": "Environment variable name holding X-Webhook-Signature when signatureHeader is omitted.",
+      "default": "PAYMOS_WEBHOOK_SIGNATURE",
+      "pattern": "^[A-Z_][A-Z0-9_]{0,63}$"
+    },
+    "secretEnvVar": {
+      "type": "string",
+      "description": "Environment variable name holding the primary Paymos webhook signing secret.",
+      "default": "PAYMOS_WEBHOOK_SECRET",
+      "pattern": "^[A-Z_][A-Z0-9_]{0,63}$"
+    },
+    "previousSecretEnvVar": {
+      "type": "string",
+      "description": "Optional environment variable name holding the previous Paymos webhook signing secret during rotation. Pass an empty string to disable previous-secret fallback.",
+      "default": "PAYMOS_PREVIOUS_WEBHOOK_SECRET",
+      "pattern": "^(?:|[A-Z_][A-Z0-9_]{0,63})$"
+    },
+    "toleranceSeconds": {
+      "type": "integer",
+      "description": "Replay tolerance window in seconds (0 to 86400).",
+      "default": 300,
+      "minimum": 0,
+      "maximum": 86400
+    },
+    "nowSeconds": {
+      "type": "integer",
+      "description": "Optional positive Unix timestamp override in seconds for deterministic offline fixture verification.",
+      "minimum": 1
+    },
+    "parseJson": {
+      "type": "boolean",
+      "description": "Validate UTF-8 encoding and Paymos JSON webhook envelope after signature verification.",
+      "default": true
+    }
+  },
+  "required": ["payloadPath"],
+  "additionalProperties": false
+}

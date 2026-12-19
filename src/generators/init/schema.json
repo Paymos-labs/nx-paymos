@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "PaymosNxInitGenerator",
+  "title": "Initialize Paymos in an Nx workspace",
+  "description": "Scaffolds .env.paymos.example with safe placeholder keys and optionally configures a paymos-verify-webhook target in a project's project.json.",
+  "type": "object",
+  "properties": {
+    "project": {
+      "type": "string",
+      "description": "Optional Nx project name to attach the paymos-verify-webhook target in project.json."
+    },
+    "envFilePath": {
+      "type": "string",
+      "description": "Workspace-relative path for the example env file.",
+      "default": ".env.paymos.example"
+    },
+    "webhookFixturePath": {
+      "type": "string",
+      "description": "Workspace-relative path to a webhook payload fixture used by the optional paymos-verify-webhook target.",
+      "default": "fixtures/paymos-webhook.json"
+    },
+    "overwrite": {
+      "type": "boolean",
+      "description": "Overwrite existing env example file or paymos-verify-webhook target if already present.",
+      "default": false
+    },
+    "skipFormat": {
+      "type": "boolean",
+      "description": "Skip formatting modified files.",
+      "default": false
+    }
+  },
+  "additionalProperties": false
+}

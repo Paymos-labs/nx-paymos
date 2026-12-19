@@ -1,0 +1,16 @@
+{
+  "name": "@paymos/nx",
+  "version": "1.0.0",
+  "generators": {
+    "init": {
+      "factory": "./dist/generators/init/generator",
+      "schema": "./dist/generators/init/schema.json",
+      "description": "Scaffold .env.paymos.example (placeholder keys only) and optionally configure a paymos-verify-webhook target in a project's project.json."
+    },
+    "webhook-handler": {
+      "factory": "./dist/generators/webhook-handler/generator",
+      "schema": "./dist/generators/webhook-handler/schema.json",
+      "description": "Scaffold a zero-dependency Paymos webhook verifier module, sample HTTP route handler, and unit test inside an Nx project."
+    }
+  }
+}

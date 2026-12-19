@@ -1,0 +1,314 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+/** Canonical Paymos webhook signature header (`X-Webhook-Signature`). */
+export const PAYMOS_WEBHOOK_SIGNATURE_HEADER = "X-Webhook-Signature" as const;
+
+export const DEFAULT_TOLERANCE_SECONDS = <%= toleranceSeconds %>;
+export const MAX_WEBHOOK_HEADER_BYTES = 4_096;
+export const MAX_WEBHOOK_PAYLOAD_BYTES = 1_048_576; // 1 MiB
+export const MAX_WEBHOOK_SIGNATURES = 16;
+
+export interface ParsedPaymosSignatureHeader {
+  readonly timestamp: number;
+  readonly signatures: readonly string[];
+}
+
+export interface VerifyPaymosWebhookInput {
+  readonly secret: string | null | undefined;
+  readonly previousSecret?: string | null | undefined;
+  readonly signatureHeader: string | null | undefined;
+  readonly rawBody: string | Uint8Array;
+  readonly nowSeconds?: number;
+  readonly toleranceSeconds?: number;
+}
+
+export type VerifyPaymosWebhookFailureCode =
+  | "empty_secret"
+  | "invalid_body"
+  | "payload_too_large"
+  | "invalid_tolerance"
+  | "invalid_timestamp"
+  | "malformed_header"
+  | "timestamp_skew"
+  | "signature_mismatch";
+
+export type VerifyPaymosWebhookResult =
+  | {
+      readonly valid: true;
+      readonly timestamp: number;
+      readonly matchedIndex: number;
+      readonly matchedSecretIndex: number;
+      readonly skewSeconds: number;
+    }
+  | {
+      readonly valid: false;
+      readonly code: VerifyPaymosWebhookFailureCode;
+    };
+
+export interface PaymosWebhookEvent<TData = Record<string, unknown>> {
+  readonly event_id: string;
+  readonly event_type: string;
+  readonly version: number;
+  readonly occurred_at: number;
+  readonly data: TData;
+}
+
+const UNIX_TIMESTAMP_RE = /^[1-9]\d{0,11}$/;
+const LOWER_HEX_64_RE = /^[0-9a-f]{64}$/;
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+export function parsePaymosSignatureHeader(
+  header: string | null | undefined,
+): ParsedPaymosSignatureHeader | null {
+  if (
+    typeof header !== "string" ||
+    header.length === 0 ||
+    header.length > MAX_WEBHOOK_HEADER_BYTES ||
+    Buffer.byteLength(header, "utf8") > MAX_WEBHOOK_HEADER_BYTES ||
+    CONTROL_CHARS_RE.test(header) ||
+    header.trim() === ""
+  ) {
+    return null;
+  }
+
+  let timestamp: number | undefined;
+  let timestampCount = 0;
+  const signatures: string[] = [];
+
+  for (const part of header.split(",")) {
+    const trimmed = part.trim();
+    if (trimmed === "") return null;
+    const eqIndex = trimmed.indexOf("=");
+    if (eqIndex < 1) return null;
+
+    const key = trimmed.slice(0, eqIndex);
+    const value = trimmed.slice(eqIndex + 1);
+    if (key === "" || value === "" || /\s/.test(key) || /\s/.test(value)) {
+      return null;
+    }
+
+    if (key === "t") {
+      timestampCount += 1;
+      if (timestampCount > 1 || !UNIX_TIMESTAMP_RE.test(value)) {
+        return null;
+      }
+      const parsed = Number(value);
+      if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+        return null;
+      }
+      timestamp = parsed;
+    } else if (key === "v1") {
+      if (!LOWER_HEX_64_RE.test(value)) {
+        return null;
+      }
+      signatures.push(value);
+      if (signatures.length > MAX_WEBHOOK_SIGNATURES) {
+        return null;
+      }
+    }
+  }
+
+  if (timestamp === undefined || timestampCount !== 1 || signatures.length === 0) {
+    return null;
+  }
+
+  return { timestamp, signatures };
+}
+
+export function signPaymosWebhookPayload(
+  secret: string,
+  timestamp: number,
+  rawBody: string | Uint8Array,
+): string {
+  if (typeof secret !== "string" || secret.trim() === "") {
+    throw new TypeError("Webhook secret must be non-empty.");
+  }
+  if (
+    typeof timestamp !== "number" ||
+    !Number.isSafeInteger(timestamp) ||
+    timestamp <= 0 ||
+    !UNIX_TIMESTAMP_RE.test(String(timestamp))
+  ) {
+    throw new TypeError("Webhook timestamp must be a positive integer (1-12 digits).");
+  }
+  if (typeof rawBody !== "string" && !(rawBody instanceof Uint8Array)) {
+    throw new TypeError("Webhook rawBody must be a string or Uint8Array.");
+  }
+  if (
+    (typeof rawBody === "string" && rawBody.length > MAX_WEBHOOK_PAYLOAD_BYTES) ||
+    (rawBody instanceof Uint8Array && rawBody.byteLength > MAX_WEBHOOK_PAYLOAD_BYTES)
+  ) {
+    throw new RangeError(
+      `Webhook payload exceeds maximum allowed size (${MAX_WEBHOOK_PAYLOAD_BYTES} bytes).`,
+    );
+  }
+  const bodyBuf =
+    typeof rawBody === "string"
+      ? Buffer.from(rawBody, "utf8")
+      : Buffer.from(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength);
+  if (bodyBuf.byteLength > MAX_WEBHOOK_PAYLOAD_BYTES) {
+    throw new RangeError(
+      `Webhook payload exceeds maximum allowed size (${MAX_WEBHOOK_PAYLOAD_BYTES} bytes).`,
+    );
+  }
+  return createHmac("sha256", secret)
+    .update(`${timestamp}.`, "utf8")
+    .update(bodyBuf)
+    .digest("hex");
+}
+
+/**
+ * Constant-time fail-closed verifier for Paymos `X-Webhook-Signature` headers.
+ * Evaluates all `(secret, v1)` combinations without early exit.
+ */
+export function verifyPaymosWebhookSignature(
+  input: VerifyPaymosWebhookInput,
+): VerifyPaymosWebhookResult {
+  if (typeof input.rawBody !== "string" && !(input.rawBody instanceof Uint8Array)) {
+    return { valid: false, code: "invalid_body" };
+  }
+
+  if (
+    (typeof input.rawBody === "string" && input.rawBody.length > MAX_WEBHOOK_PAYLOAD_BYTES) ||
+    (input.rawBody instanceof Uint8Array && input.rawBody.byteLength > MAX_WEBHOOK_PAYLOAD_BYTES)
+  ) {
+    return { valid: false, code: "payload_too_large" };
+  }
+
+  const rawBodyBuf =
+    typeof input.rawBody === "string"
+      ? Buffer.from(input.rawBody, "utf8")
+      : Buffer.from(input.rawBody.buffer, input.rawBody.byteOffset, input.rawBody.byteLength);
+
+  if (rawBodyBuf.byteLength > MAX_WEBHOOK_PAYLOAD_BYTES) {
+    return { valid: false, code: "payload_too_large" };
+  }
+
+  const candidateSecrets: string[] = [];
+  if (typeof input.secret === "string" && input.secret.trim() !== "") {
+    candidateSecrets.push(input.secret);
+  }
+  if (typeof input.previousSecret === "string" && input.previousSecret.trim() !== "") {
+    candidateSecrets.push(input.previousSecret);
+  }
+  if (candidateSecrets.length === 0) {
+    return { valid: false, code: "empty_secret" };
+  }
+
+  const toleranceSeconds =
+    input.toleranceSeconds === undefined ? DEFAULT_TOLERANCE_SECONDS : input.toleranceSeconds;
+  if (
+    typeof toleranceSeconds !== "number" ||
+    !Number.isSafeInteger(toleranceSeconds) ||
+    toleranceSeconds < 0 ||
+    toleranceSeconds > 86_400
+  ) {
+    return { valid: false, code: "invalid_tolerance" };
+  }
+
+  const nowSeconds =
+    input.nowSeconds === undefined ? Math.floor(Date.now() / 1000) : input.nowSeconds;
+  if (typeof nowSeconds !== "number" || !Number.isSafeInteger(nowSeconds) || nowSeconds <= 0) {
+    return { valid: false, code: "invalid_timestamp" };
+  }
+
+  const parsed = parsePaymosSignatureHeader(input.signatureHeader);
+  if (!parsed) {
+    return { valid: false, code: "malformed_header" };
+  }
+
+  const skewSeconds = Math.abs(nowSeconds - parsed.timestamp);
+  if (skewSeconds > toleranceSeconds) {
+    return { valid: false, code: "timestamp_skew" };
+  }
+
+  const prefixBuf = Buffer.from(`${parsed.timestamp}.`, "utf8");
+  const candidateBuffers = parsed.signatures.map((sig) => Buffer.from(sig, "hex"));
+
+  let matchedIndex = -1;
+  let matchedSecretIndex = -1;
+
+  for (let secretIndex = 0; secretIndex < candidateSecrets.length; secretIndex += 1) {
+    const expectedBuf = createHmac("sha256", candidateSecrets[secretIndex]!)
+      .update(prefixBuf)
+      .update(rawBodyBuf)
+      .digest();
+
+    for (let sigIndex = 0; sigIndex < candidateBuffers.length; sigIndex += 1) {
+      const candidateBuf = candidateBuffers[sigIndex]!;
+      const matched =
+        candidateBuf.byteLength === expectedBuf.byteLength &&
+        timingSafeEqual(candidateBuf, expectedBuf);
+      if (matched && matchedIndex === -1) {
+        matchedIndex = sigIndex;
+        matchedSecretIndex = secretIndex;
+      }
+    }
+  }
+
+  if (matchedIndex !== -1) {
+    return {
+      valid: true,
+      timestamp: parsed.timestamp,
+      matchedIndex,
+      matchedSecretIndex,
+      skewSeconds,
+    };
+  }
+
+  return { valid: false, code: "signature_mismatch" };
+}
+
+export function parsePaymosWebhookEvent(
+  rawBody: string | Uint8Array,
+): PaymosWebhookEvent | null {
+  let text: string;
+  if (typeof rawBody === "string") {
+    text = rawBody;
+  } else {
+    try {
+      text = utf8Decoder.decode(rawBody);
+    } catch {
+      return null;
+    }
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return null;
+  }
+
+  const record = parsed as Record<string, unknown>;
+  if (
+    typeof record.event_id !== "string" ||
+    record.event_id.trim() === "" ||
+    typeof record.event_type !== "string" ||
+    record.event_type.trim() === "" ||
+    typeof record.version !== "number" ||
+    !Number.isSafeInteger(record.version) ||
+    record.version < 1 ||
+    typeof record.occurred_at !== "number" ||
+    !Number.isSafeInteger(record.occurred_at) ||
+    record.occurred_at <= 0 ||
+    record.data === null ||
+    typeof record.data !== "object" ||
+    Array.isArray(record.data)
+  ) {
+    return null;
+  }
+
+  return {
+    event_id: record.event_id,
+    event_type: record.event_type,
+    version: record.version,
+    occurred_at: record.occurred_at,
+    data: record.data as Record<string, unknown>,
+  };
+}

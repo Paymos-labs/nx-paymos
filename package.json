@@ -1,0 +1,77 @@
+{
+  "name": "@paymos/nx",
+  "version": "1.0.0",
+  "description": "Official Nx community plugin for Paymos — generators, executors, canonical HMAC-SHA256 signing, and fail-closed webhook verification for custodial stablecoin (USDT, USDC, USD1, DAI) and gold-backed XAUT payment workflows.",
+  "keywords": [
+    "nx",
+    "nx-plugin",
+    "nx-community-plugin",
+    "paymos",
+    "crypto-payments",
+    "stablecoins",
+    "usdt",
+    "usdc",
+    "usd1",
+    "dai",
+    "xaut",
+    "webhooks",
+    "hmac-sha256"
+  ],
+  "homepage": "https://paymos.io/docs/server-sdks",
+  "bugs": {
+    "url": "https://github.com/Paymos-labs/nx-paymos/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Paymos-labs/nx-paymos.git"
+  },
+  "license": "MIT",
+  "author": "Paymos Labs <support@paymos.io>",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "generators": "./generators.json",
+  "executors": "./executors.json",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./core": {
+      "types": "./dist/core/index.d.ts",
+      "default": "./dist/core/index.js"
+    },
+    "./generators.json": "./generators.json",
+    "./executors.json": "./executors.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist/",
+    "generators.json",
+    "executors.json",
+    "README.md",
+    "LICENSE",
+    "SECURITY.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "test:unit": "node --test tests/conformance.test.mjs tests/core.test.mjs tests/generators.test.mjs tests/executors.test.mjs",
+    "test:e2e": "node --test tests/e2e.test.mjs",
+    "test": "npm run build && npm run test:unit && npm run test:e2e",
+    "prepublishOnly": "npm run typecheck && npm run test"
+  },
+  "dependencies": {
+    "@nx/devkit": ">=19.0.0 <25.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.8.2"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

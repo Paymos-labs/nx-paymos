@@ -1,0 +1,191 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { create<%= className %>Handler } from "./<%= fileName %>.route";
+import {
+  MAX_WEBHOOK_PAYLOAD_BYTES,
+  PAYMOS_WEBHOOK_SIGNATURE_HEADER,
+  signPaymosWebhookPayload,
+  verifyPaymosWebhookSignature,
+} from "./<%= fileName %>.verifier";
+
+describe("<%= fileName %> webhook verifier and route", () => {
+  const secret = "whsec_test_secret";
+  const previousSecret = "whsec_prev_secret";
+  const timestamp = 1_700_000_000;
+  const rawBody =
+    '{"event_id":"evt_123","event_type":"invoice.paid","version":1,"occurred_at":1700000000,"data":{"invoice_id":"inv_123"}}';
+
+  it("verifies canonical Paymos webhook vector and dual-v1 rotation", () => {
+    const expectedSig = "8f62822925c2d12af1b822edcc1e9392ce064c20d003cbbc11f131485348005b";
+    assert.equal(signPaymosWebhookPayload(secret, timestamp, rawBody), expectedSig);
+
+    const header = `t=${timestamp},v1=ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff,v1=${expectedSig}`;
+    const result = verifyPaymosWebhookSignature({
+      secret,
+      signatureHeader: header,
+      rawBody,
+      nowSeconds: timestamp,
+    });
+    assert.equal(result.valid, true);
+
+    const prevSig = signPaymosWebhookPayload(previousSecret, timestamp, rawBody);
+    const rotated = verifyPaymosWebhookSignature({
+      secret,
+      previousSecret,
+      signatureHeader: `t=${timestamp},v1=${prevSig}`,
+      rawBody,
+      nowSeconds: timestamp,
+    });
+    assert.equal(rotated.valid, true);
+  });
+
+  it("fails closed on uppercase hex, leading-zero t=, duplicate t=, timestamp skew, null options, and oversized sign input", () => {
+    const sig = signPaymosWebhookPayload(secret, timestamp, rawBody);
+
+    assert.equal(
+      verifyPaymosWebhookSignature({
+        secret,
+        signatureHeader: `t=${timestamp},v1=${sig.toUpperCase()}`,
+        rawBody,
+        nowSeconds: timestamp,
+      }).valid,
+      false,
+    );
+    assert.equal(
+      verifyPaymosWebhookSignature({
+        secret,
+        signatureHeader: `t=0${timestamp},v1=${sig}`,
+        rawBody,
+        nowSeconds: timestamp,
+      }).valid,
+      false,
+    );
+    assert.equal(
+      verifyPaymosWebhookSignature({
+        secret,
+        signatureHeader: `t=${timestamp},t=${timestamp},v1=${sig}`,
+        rawBody,
+        nowSeconds: timestamp,
+      }).valid,
+      false,
+    );
+    assert.equal(
+      verifyPaymosWebhookSignature({
+        secret,
+        signatureHeader: `t=${timestamp},v1=${sig}`,
+        rawBody,
+        nowSeconds: timestamp + 301,
+        toleranceSeconds: 300,
+      }).valid,
+      false,
+    );
+    assert.equal(
+      verifyPaymosWebhookSignature({
+        secret,
+        signatureHeader: `t=${timestamp},v1=${sig}`,
+        rawBody,
+        nowSeconds: null as unknown as number,
+      }).valid,
+      false,
+    );
+
+    assert.throws(() => signPaymosWebhookPayload(secret, 1_000_000_000_000, rawBody));
+    assert.throws(() =>
+      signPaymosWebhookPayload(secret, timestamp, "a".repeat(MAX_WEBHOOK_PAYLOAD_BYTES + 1)),
+    );
+  });
+
+  it("handles valid POST webhook, sets Allow: POST on 405, and returns RFC 9457 ProblemDetails on all failures", async () => {
+    const processed = new Set<string>();
+    const handler = create<%= className %>Handler({
+      secret,
+      nowSeconds: () => timestamp,
+      isDuplicateEvent: (id) => processed.has(id),
+      markEventProcessed: (id) => {
+        processed.add(id);
+      },
+    });
+
+    const getRes = await handler(
+      new Request("https://example.com/webhooks/paymos", { method: "GET" }),
+    );
+    assert.equal(getRes.status, 405);
+    assert.equal(getRes.headers.get("allow"), "POST");
+
+    const sig = signPaymosWebhookPayload(secret, timestamp, rawBody);
+    const okRes = await handler(
+      new Request("https://example.com/webhooks/paymos", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          [PAYMOS_WEBHOOK_SIGNATURE_HEADER]: `t=${timestamp},v1=${sig}`,
+        },
+        body: rawBody,
+      }),
+    );
+    assert.equal(okRes.status, 200);
+    assert.equal(processed.has("evt_123"), true);
+
+    const badRes = await handler(
+      new Request("https://example.com/webhooks/paymos", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          [PAYMOS_WEBHOOK_SIGNATURE_HEADER]: `t=${timestamp},v1=${"0".repeat(64)}`,
+        },
+        body: rawBody,
+      }),
+    );
+    assert.equal(badRes.status, 401);
+    assert.equal(
+      badRes.headers.get("content-type"),
+      "application/problem+json; charset=utf-8",
+    );
+    assert.equal(badRes.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(badRes.headers.get("cache-control"), "no-store");
+    const problem = (await badRes.json()) as Record<string, unknown>;
+    assert.equal(problem.type, "https://paymos.io/docs/errors/codes#invalid_signature");
+    assert.equal(problem.status, 401);
+
+    // Invalid Content-Length returns 400 RFC 9457 ProblemDetails
+    const badLenRes = await handler(
+      new Request("https://example.com/webhooks/paymos", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": "12abc",
+          [PAYMOS_WEBHOOK_SIGNATURE_HEADER]: `t=${timestamp},v1=${sig}`,
+        },
+        body: rawBody,
+      }),
+    );
+    assert.equal(badLenRes.status, 400);
+    assert.equal(
+      badLenRes.headers.get("content-type"),
+      "application/problem+json; charset=utf-8",
+    );
+
+    // Throwing nowSeconds() returns 500 RFC 9457 ProblemDetails (never unhandled rejection)
+    const throwingHandler = create<%= className %>Handler({
+      secret,
+      nowSeconds: () => {
+        throw new Error("clock unavailable");
+      },
+    });
+    const clockErrRes = await throwingHandler(
+      new Request("https://example.com/webhooks/paymos", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          [PAYMOS_WEBHOOK_SIGNATURE_HEADER]: `t=${timestamp},v1=${sig}`,
+        },
+        body: rawBody,
+      }),
+    );
+    assert.equal(clockErrRes.status, 500);
+    assert.equal(
+      clockErrRes.headers.get("content-type"),
+      "application/problem+json; charset=utf-8",
+    );
+  });
+});

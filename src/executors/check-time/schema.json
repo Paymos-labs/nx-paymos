@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "PaymosNxCheckTimeExecutor",
+  "title": "Check Paymos API connectivity and clock skew",
+  "description": "Executes a signed GET /v1/time request against https://api.paymos.io with redirect: manual, bounded response body, and AbortController timeout.",
+  "type": "object",
+  "properties": {
+    "apiKeyEnvVar": {
+      "type": "string",
+      "description": "Environment variable name holding the Paymos API key (pk_test_* / pk_live_*).",
+      "default": "PAYMOS_API_KEY",
+      "pattern": "^[A-Z_][A-Z0-9_]{0,63}$"
+    },
+    "apiSecretEnvVar": {
+      "type": "string",
+      "description": "Environment variable name holding the Paymos API secret.",
+      "default": "PAYMOS_API_SECRET",
+      "pattern": "^[A-Z_][A-Z0-9_]{0,63}$"
+    },
+    "timeoutMs": {
+      "type": "integer",
+      "description": "Request timeout in milliseconds (500 to 60000).",
+      "default": 10000,
+      "minimum": 500,
+      "maximum": 60000
+    },
+    "maxClockSkewSeconds": {
+      "type": "integer",
+      "description": "Maximum allowed absolute clock skew in seconds (0 to 86400).",
+      "default": 300,
+      "minimum": 0,
+      "maximum": 86400
+    }
+  },
+  "additionalProperties": false
+}
