@@ -301,7 +301,7 @@ describe("End-to-end Nx plugin workflow (compiled dist/ generators + executors o
     assert.equal(lastRequest.method, "GET");
     assert.equal(lastRequest.url, "/v1/time");
     assert.equal(lastRequest.body, "");
-    assert.equal(lastRequest.headers["user-agent"], "paymos-nx-plugin/1.0.0");
+    assert.match(lastRequest.headers["user-agent"], /^paymos-nx-plugin\/\d+\.\d+\.\d+$/);
 
     // 2. Clock skew > threshold fails
     serverTimeOffset = 600;

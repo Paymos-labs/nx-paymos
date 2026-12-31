@@ -1,6 +1,6 @@
 {
   "name": "@paymos/nx",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Official Nx community plugin for Paymos — generators, executors, canonical HMAC-SHA256 signing, and fail-closed webhook verification for custodial stablecoin (USDT, USDC, USD1, DAI) and gold-backed XAUT payment workflows.",
   "keywords": [
     "nx",
